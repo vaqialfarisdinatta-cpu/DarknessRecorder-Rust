@@ -1,0 +1,16 @@
+[package]
+name = "rust-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "rust_core"
+crate-type = ["cdylib", "rlib"]
+
+# Profil sekecil mungkin: inti Rust ini tidak punya dependency sama sekali.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
