@@ -33,9 +33,10 @@ jobs:
       - name: Build inti Rust (.so arm64 + armv7)
         run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT:-$ANDROID_NDK_HOME}"
+          cd rust-core
           cargo ndk -t arm64-v8a -t armeabi-v7a \
-            -o app/src/main/jniLibs \
-            build --release --manifest-path rust-core/Cargo.toml
+            -o ../app/src/main/jniLibs \
+            build --release
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
