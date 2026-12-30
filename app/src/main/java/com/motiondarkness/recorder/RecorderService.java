@@ -69,7 +69,7 @@ public class RecorderService extends Service {
 
     private static final String CHANNEL_ID = "recording";
     private static final int NOTIF_ID = 1;
-    private static final int SAMPLE_RATE = 44_100;
+    private static final int SAMPLE_RATE = 48_000;
 
     public interface Listener {
         void onState(boolean recording, String message);
@@ -207,7 +207,7 @@ public class RecorderService extends Service {
                     MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 2);
             audioFormat.setInteger(MediaFormat.KEY_AAC_PROFILE,
                     MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-            audioFormat.setInteger(MediaFormat.KEY_BIT_RATE, 128_000);
+            audioFormat.setInteger(MediaFormat.KEY_BIT_RATE, 160_000);
             audioFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384);
             audioEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
             audioEncoder.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -222,6 +222,7 @@ public class RecorderService extends Service {
         videoFormat.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         videoFormat.setInteger(MediaFormat.KEY_FRAME_RATE, 30);
         videoFormat.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+        videoFormat.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000);
         videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
         videoEncoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         encoderSurface = videoEncoder.createInputSurface();
@@ -321,9 +322,11 @@ public class RecorderService extends Service {
                         totalFrames += read / 4;
                         audioEncoder.queueInputBuffer(inIndex, 0, read, ptsUs, 0);
                     } else {
+                        // Tidak ada sampel: kembalikan buffer kosong tanpa
+                        // mengantrekannya, tunggu sebentar lalu coba lagi.
                         audioEncoder.queueInputBuffer(inIndex, 0, 0,
                                 totalFrames * 1_000_000L / SAMPLE_RATE, 0);
-                        Thread.sleep(5);
+                        Thread.sleep(10);
                     }
                 }
                 drainAudioOutput(false);
@@ -360,17 +363,17 @@ public class RecorderService extends Service {
             for (int i = 0; i + 1 < n; i += 2) {
                 int a = i < internalRead ? sampleAt(internalBuf, i) : 0;
                 int b = i < micRead ? sampleAt(micBuf, i) : 0;
-                int mixed = Math.max(-32768, Math.min(32767, a + b));
+                int mixed = Math.max(-32768, Math.min(32767, (a + b) * 7 / 10));
                 internalBuf[i] = (byte) (mixed & 0xFF);
                 internalBuf[i + 1] = (byte) ((mixed >> 8) & 0xFF);
             }
-            return n;
+            return n / 4 * 4;
         }
         if (micRecord != null) {
             System.arraycopy(micBuf, 0, internalBuf, 0, micRead);
-            return micRead;
+            return micRead / 4 * 4;
         }
-        return internalRead;
+        return internalRead / 4 * 4;
     }
 
     private int sampleAt(byte[] buf, int i) {
@@ -402,6 +405,7 @@ public class RecorderService extends Service {
 
     private void drainVideo() {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        long firstPtsUs = -1;
         try {
             while (true) {
                 int outIndex = videoEncoder.dequeueOutputBuffer(info, 10_000);
@@ -411,6 +415,12 @@ public class RecorderService extends Service {
                     ByteBuffer out = videoEncoder.getOutputBuffer(outIndex);
                     if (info.size > 0
                             && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        // PTS permukaan encoder berbasis uptime HP (bisa berjam-jam).
+                        // Normalisasi mulai dari 0, kalau tidak durasi video
+                        // terbaca berjam-jam dan pemutar menampilkan freeze.
+                        if (firstPtsUs < 0) firstPtsUs = info.presentationTimeUs;
+                        info.presentationTimeUs =
+                                Math.max(0, info.presentationTimeUs - firstPtsUs);
                         writeSample(true, out, info);
                     }
                     boolean eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
