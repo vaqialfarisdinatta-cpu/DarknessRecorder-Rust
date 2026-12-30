@@ -1,0 +1,64 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Rust (target Android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build inti Rust (.so arm64 + armv7)
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT:-$ANDROID_NDK_HOME}"
+          cargo ndk -t arm64-v8a -t armeabi-v7a \
+            -o app/src/main/jniLibs \
+            build --release --manifest-path rust-core/Cargo.toml
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build APK (debug, bisa langsung diinstall)
+        run: gradle assembleDebug --no-daemon
+
+      - name: Siapkan APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk DarknessRecorder.apk
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DarknessRecorder-apk
+          path: DarknessRecorder.apk
+
+      - name: Publikasikan ke Release apk-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create apk-latest DarknessRecorder.apk \
+            --title "Darkness Recorder (APK terbaru)" \
+            --notes "APK hasil build otomatis dari commit ${{ github.sha }}. Download DarknessRecorder.apk lalu install." \
+          || gh release upload apk-latest DarknessRecorder.apk --clobber
